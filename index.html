@@ -63,7 +63,7 @@ button:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-
 .band .name small{display:block;color:var(--muted)}
 .track{position:relative;height:12px;background:var(--track);border-radius:6px}
 .track::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--muted);border-radius:1px}
-.fill{position:absolute;top:0;bottom:0;border-radius:6px;width:0;background:var(--ok)}
+.fill{position:absolute;top:0;bottom:0;border-radius:6px;width:0;background:var(--ok);transition:left .35s ease-out,width .35s ease-out,background-color .3s}
 .fill.warn{background:var(--warn)}
 .fill.bad{background:var(--bad)}
 .fill.na{background:var(--na)}
@@ -362,7 +362,7 @@ function frame(now){
     peakDb: 20 * Math.log10(peak + 1e-9),
     clipPct: 100 * clipped / timeBuf.length
   };
-  const a = 0.15;
+  const a = 0.06;
   if (!lvS){
     lvS = raw.lv.slice(); rmsS = raw.rmsDb; peakS = raw.peakDb; clipS = raw.clipPct;
   } else {
@@ -371,9 +371,11 @@ function frame(now){
     peakS += a * (raw.peakDb - peakS);
     clipS += a * (raw.clipPct - clipS);
   }
+  const cur = {lv: lvS, rmsDb: rmsS, peakDb: peakS, clipPct: clipS};
+  if (cur.rmsDb >= -60) renderBands(evaluate(cur.lv, cur.rmsDb, cur.clipPct).err);
   if (now - lastUi > 250){
     lastUi = now;
-    show({lv: lvS, rmsDb: rmsS, peakDb: peakS, clipPct: clipS});
+    show(cur);
   }
 }
 
