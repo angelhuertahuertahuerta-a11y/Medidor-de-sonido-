@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Medidor de sonido para auto</title>
+<meta name="claude:search" content="Herramienta para medir la calidad del sonido de un auto: usa el micrófono o analiza una grabación y muestra volumen, saturación, graves, claridad y qué ajustar. Tiene barras por frecuencia y se ve en modo claro u oscuro. Otros nombres: medidor de audio, analizador de car audio, calibrador de ecualizador.">
+<style>
+:root{
+  --bg:#f3f4f6; --card:#ffffff; --ink:#14161b; --muted:#5b6170; --line:#dfe3ea;
+  --accent:#1d5fd1; --on-accent:#ffffff; --track:#e7eaf0;
+  --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --na:#8a909c;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0e1116; --card:#161a21; --ink:#e7eaf0; --muted:#9aa2b1; --line:#283041;
+    --accent:#6aa8ff; --on-accent:#0b1020; --track:#0b0e13;
+    --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --na:#6b7280;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0e1116; --card:#161a21; --ink:#e7eaf0; --muted:#9aa2b1; --line:#283041;
+  --accent:#6aa8ff; --on-accent:#0b1020; --track:#0b0e13;
+  --ok:#34d399; --warn:#fbbf24; --bad:#f87171; --na:#6b7280;
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 32px;display:grid;gap:12px}
+h1{font-size:22px;font-weight:650;margin:0;text-wrap:balance}
+h2{font-size:15px;font-weight:600;margin:0 0 10px}
+.lead{margin:6px 0 0;color:var(--muted);font-size:14px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.actions+.actions{margin-top:8px}
+button,.btn{font:inherit;font-size:15px;font-weight:600;border-radius:10px;padding:11px 14px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;display:inline-block}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.status{margin:10px 0 0;font-size:14px;color:var(--muted);min-height:1.5em}
+
+.score-card{display:flex;align-items:center;gap:16px}
+.score{font-size:56px;font-weight:700;line-height:1;min-width:96px;font-variant-numeric:tabular-nums}
+.score-label{font-size:18px;font-weight:600}
+
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.k{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.v{font-size:18px;font-weight:650;margin-top:4px}
+.d{font-size:13px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok)}
+.warn{color:var(--warn)}
+.bad{color:var(--bad)}
+
+.band{display:grid;grid-template-columns:124px 1fr 66px;gap:10px;align-items:center;margin:9px 0;font-size:13px}
+.band .name small{display:block;color:var(--muted)}
+.track{position:relative;height:12px;background:var(--track);border-radius:6px}
+.track::after{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--muted);border-radius:1px}
+.fill{position:absolute;top:0;bottom:0;border-radius:6px;width:0;background:var(--ok);transition:left .35s ease-out,width .35s ease-out,background-color .3s}
+.fill.warn{background:var(--warn)}
+.fill.bad{background:var(--bad)}
+.fill.na{background:var(--na)}
+.val{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+
+.progress{height:8px;background:var(--track);border-radius:4px;overflow:hidden;margin-top:10px}
+.progress[hidden]{display:none}
+#bar{height:100%;width:0;background:var(--accent);transition:width .25s linear}
+.todo{margin:0;padding-left:20px}
+.todo li{margin:6px 0}
+</style>
+<link rel="manifest" href="manifest.json">
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js");}</script>
+</head>
+<body>
+<main class="wrap">
+  <header>
+    <h1>Medidor de sonido para auto</h1>
+    <p class="lead">Mide claridad, graves, saturación y volumen durante 60 segundos y al final te dice qué ajustar. Pon el celular quieto en el reposacabezas y toca música normal.</p>
+  </header>
+
+  <section class="card">
+    <div class="actions">
+      <button id="btnMic" class="primary" type="button">Medir 60 s con micrófono</button>
+      <label class="btn" for="file">Analizar grabación</label>
+      <input id="file" type="file" accept="audio/*" hidden>
+    </div>
+    <div class="actions">
+      <button id="btnNoise" type="button">Ruido rosa de prueba</button>
+      <button id="btnStop" type="button">Detener</button>
+    </div>
+    <p id="status" class="status" role="status" aria-live="polite">Elige una fuente: micrófono en vivo o una grabación hecha en el auto.</p>
+    <div id="progressWrap" class="progress" hidden><div id="bar"></div></div>
+  </section>
+
+  <section class="card score-card">
+    <div id="score" class="score">--</div>
+    <div>
+      <div id="scoreLabel" class="score-label">Sin medir</div>
+      <div id="scoreNote" class="muted small">Puntaje orientativo para comparar antes y después.</div>
+    </div>
+  </section>
+
+  <section class="metrics">
+    <div class="metric"><div class="k">Volumen</div><div id="m-vol" class="v">--</div><div id="d-vol" class="d"></div></div>
+    <div class="metric"><div class="k">Saturación</div><div id="m-clip" class="v">--</div><div id="d-clip" class="d"></div></div>
+    <div class="metric"><div class="k">Graves</div><div id="m-bass" class="v">--</div><div id="d-bass" class="d"></div></div>
+    <div class="metric"><div class="k">Claridad</div><div id="m-clar" class="v">--</div><div id="d-clar" class="d"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Balance por frecuencia</h2>
+    <div id="bands"></div>
+    <p class="muted small">Barra a la derecha: le sobra. A la izquierda: le falta. Verde = dentro de ±3 dB de la curva ideal.</p>
+  </section>
+
+  <section class="card">
+    <h2>Lo que le falta</h2>
+    <ul id="todo" class="todo"><li>Todavía no hay datos.</li></ul>
+  </section>
+
+  <section class="card muted small">
+    El micrófono del celular no es de medición profesional: pierde graves muy bajos (por debajo de unos 80 Hz), así que no tomes las cifras como exactas. Sirve para comparar: mide antes y después de cada ajuste, con la misma música y el mismo volumen. Apaga el aire acondicionado y cierra las ventanas. Si el micrófono no funciona dentro de la app de Claude, abre el enlace en el navegador del celular.
+  </section>
+</main>
+
+<script>
+(function(){
+'use strict';
+
+const $ = id => document.getElementById(id);
+
+// Bandas y curva ideal orientativa: dB respecto a Medios y Presencia (que valen 0). Cámbialas a tu gusto.
+const BANDS = [
+  {name:'Sub',        range:'30–60 Hz',    lo:30,    hi:60,    target:3,  weak:true},
+  {name:'Bajo',       range:'60–120 Hz',   lo:60,    hi:120,   target:2},
+  {name:'Medio-bajo', range:'120–300 Hz',  lo:120,   hi:300,   target:0},
+  {name:'Medios',     range:'300 Hz–1 kHz',lo:300,   hi:1000,  target:0},
+  {name:'Presencia',  range:'1–4 kHz',     lo:1000,  hi:4000,  target:0},
+  {name:'Agudos',     range:'4–10 kHz',    lo:4000,  hi:10000, target:-2},
+  {name:'Brillo',     range:'10–16 kHz',   lo:10000, hi:16000, target:-4}
+];
+
+// Elementos de las barras
+const bandEls = BANDS.map(b => {
+  const row = document.createElement('div');
+  row.className = 'band';
+  const name = document.createElement('span');
+  name.className = 'name';
+  const strong = document.createElement('b');
+  strong.textContent = b.name;
+  const small = document.createElement('small');
+  small.textContent = b.range + (b.weak ? ' · poco fiable en celular' : '');
+  name.append(strong, small);
+  const track = document.createElement('div');
+  track.className = 'track';
+  const fill = document.createElement('div');
+  fill.className = 'fill';
+  track.append(fill);
+  const val = document.createElement('span');
+  val.className = 'val';
+  val.textContent = '—';
+  row.append(name, track, val);
+  $('bands').append(row);
+  return {fill, val};
+});
+
+let ctx = null, stream = null, analyser = null, raf = null;
+let freqBuf = null, timeBuf = null, binHz = 1;
+let noiseNode = null, mode = 'idle', session = 0, lastUi = 0;
+let lvS = null, rmsS = 0, peakS = 0, clipS = 0;
+const AC = window.AudioContext || window.webkitAudioContext;
+
+function setStatus(t){ $('status').textContent = t; }
+
+// Nivel de una banda normalizado por octava (así el ruido rosa sale parejo)
+function bandLevel(db, bin, b){
+  const k0 = Math.max(1, Math.ceil(b.lo / bin));
+  const k1 = Math.min(db.length - 1, Math.floor(b.hi / bin));
+  let sum = 0, n = 0;
+  for (let k = k0; k <= k1; k++){ sum += Math.pow(10, Math.max(db[k], -140) / 10); n++; }
+  if (!n) return -140;
+  const norm = (b.hi - b.lo) / Math.log(b.hi / b.lo);
+  return 10 * Math.log10(sum / n * norm + 1e-30);
+}
+
+function evaluate(lv, rmsDb, clipPct){
+  const ref = (lv[3] + lv[4]) / 2;
+  const err = lv.map((v, i) => (v - ref) - BANDS[i].target);
+
+  let bandPen = 0;
+  err.forEach((e, i) => { if (!BANDS[i].weak) bandPen += Math.max(0, Math.abs(e) - 3) * 3; });
+  bandPen = Math.min(45, bandPen);
+  const clipPen = Math.min(30, clipPct * 30);
+  const score = Math.round(Math.max(0, Math.min(100, 100 - bandPen - clipPen)));
+  const scoreLabel = score >= 85 ? 'Muy buen sonido' : score >= 70 ? 'Buen sonido' : score >= 50 ? 'Aceptable, con ajustes' : 'Necesita ajustes';
+  const scoreCls = score >= 70 ? 'ok' : score >= 50 ? 'warn' : 'bad';
+
+  const vol = rmsDb > -12 ? {cls:'bad', label:'Muy alto'}
+    : rmsDb > -30 ? {cls:'ok', label:'Adecuado'}
+    : rmsDb > -45 ? {cls:'warn', label:'Bajo'}
+    : {cls:'bad', label:'Muy bajo'};
+
+  const clip = clipPct > 0.5 ? {cls:'bad', label:'Saturado'}
+    : clipPct > 0.05 ? {cls:'warn', label:'Leve'}
+    : {cls:'ok', label:'Limpio'};
+
+  const bajo = err[1];
+  const bass = bajo < -3 ? {cls:'bad', label:'Débil', d:'Le faltan graves'}
+    : bajo > 4 ? {cls:'warn', label:'Exagerado', d:'Retumba'}
+    : {cls:'ok', label:'Bueno', d:'Graves equilibrados'};
+
+  const clar = clipPct > 0.5 ? {cls:'bad', label:'Distorsionada', d:'La saturación ensucia la voz'}
+    : err[2] > 3 ? {cls:'warn', label:'Empastada', d:'Barro en medios-bajos'}
+    : (err[4] < -3 || err[6] < -5) ? {cls:'warn', label:'Apagada', d:'Voces poco definidas'}
+    : (err[5] > 3 || err[6] > 4) ? {cls:'warn', label:'Chillona', d:'Agudos muy fuertes'}
+    : {cls:'ok', label:'Clara', d:'Voces bien definidas'};
+
+  const todo = [];
+  if (clipPct > 0.5) todo.push('Baja el volumen o la ganancia del amplificador: hay saturación (distorsión), lo que más ensucia el sonido.');
+  else if (clipPct > 0.05) todo.push('Hay picos saturados: baja un poco la ganancia del amplificador.');
+  if (rmsDb > -12) todo.push('El volumen general está muy alto: baja un poco.');
+  else if (rmsDb < -45) todo.push('Muy bajo: sube el volumen o acerca el micrófono.');
+  else if (rmsDb < -30) todo.push('El volumen está bajo: súbelo hasta justo antes de que aparezca la saturación.');
+  if (bajo < -3) todo.push('Faltan graves: sube el subwoofer o el ecualizador entre 60 y 120 Hz (unos +2 a +4 dB).');
+  if (bajo > 4) todo.push('Sobran graves: baja el subwoofer o el ecualizador entre 40 y 100 Hz (unos −2 a −4 dB).');
+  if (err[2] > 3) todo.push('Hay barro: baja el ecualizador entre 200 y 300 Hz (unos −2 a −3 dB).');
+  if (err[4] < -3) todo.push('Las voces se oyen apagadas: sube un poco entre 2 y 4 kHz (unos +1 a +3 dB).');
+  if (err[5] > 3 || err[6] > 4) todo.push('Agudos agresivos: baja el ecualizador entre 6 y 10 kHz (unos −2 dB).');
+  if (err[6] < -5) todo.push('Falta brillo: sube un poco entre 10 y 14 kHz (unos +1 a +2 dB), o revisa que los tweeters suenen bien.');
+  if (!todo.length) todo.push('No le falta nada importante: el sonido está equilibrado.');
+
+  return {score, scoreLabel, scoreCls, vol, clip, bass, clar, err, todo};
+}
+
+function setMetric(key, label, d, cls){
+  const v = $('m-' + key);
+  v.textContent = label;
+  v.className = 'v ' + (cls || '');
+  $('d-' + key).textContent = d || '';
+}
+
+function renderBands(err){
+  bandEls.forEach((el, i) => {
+    if (!err){ el.fill.style.width = '0%'; el.val.textContent = '—'; return; }
+    const e = err[i];
+    const w = Math.min(50, Math.abs(e) / 12 * 50);
+    el.fill.style.left = e >= 0 ? '50%' : (50 - w) + '%';
+    el.fill.style.width = w + '%';
+    const cls = BANDS[i].weak ? 'na' : Math.abs(e) <= 3 ? 'ok' : Math.abs(e) <= 6 ? 'warn' : 'bad';
+    el.fill.className = 'fill ' + cls;
+    el.val.textContent = (e >= 0 ? '+' : '−') + Math.abs(e).toFixed(1) + ' dB';
+  });
+}
+
+function listTodo(items){
+  const ul = $('todo');
+  ul.replaceChildren(...items.map(t => { const li = document.createElement('li'); li.textContent = t; return li; }));
+}
+
+function show(s){
+  if (s.rmsDb < -60){
+    ['vol','clip','bass','clar'].forEach(k => setMetric(k, '--', '', ''));
+    $('score').textContent = '--'; $('score').className = 'score';
+    $('scoreLabel').textContent = 'Sin señal';
+    $('scoreLabel').className = 'score-label';
+    $('scoreNote').textContent = 'Sube el volumen de la música o acerca el micrófono.';
+    renderBands(null);
+    listTodo(['No hay señal suficiente para medir.']);
+    return;
+  }
+  const r = evaluate(s.lv, s.rmsDb, s.clipPct);
+  $('score').textContent = r.score;
+  $('score').className = 'score ' + r.scoreCls;
+  $('scoreLabel').textContent = r.scoreLabel;
+  $('scoreLabel').className = 'score-label ' + r.scoreCls;
+  $('scoreNote').textContent = 'Puntaje orientativo para comparar antes y después.';
+  setMetric('vol', r.vol.label, s.rmsDb.toFixed(1) + ' dBFS · pico ' + s.peakDb.toFixed(1) + ' dBFS', r.vol.cls);
+  setMetric('clip', r.clip.label, s.clipPct.toFixed(2) + ' % de muestras al límite', r.clip.cls);
+  setMetric('bass', r.bass.label, r.bass.d, r.bass.cls);
+  setMetric('clar', r.clar.label, r.clar.d, r.clar.cls);
+  renderBands(r.err);
+  listTodo(r.todo);
+}
+
+function stopNoise(){
+  if (!noiseNode) return;
+  try { noiseNode.stop(); } catch (e) {}
+  noiseNode.disconnect();
+  noiseNode = null;
+  $('btnNoise').textContent = 'Ruido rosa de prueba';
+}
+
+const CAPTURE_SECONDS = 60;
+let capture = null;
+
+function setProgress(p){ $('bar').style.width = (Math.min(1, p) * 100).toFixed(1) + '%'; }
+
+function clearResults(){
+  ['vol','clip','bass','clar'].forEach(k => setMetric(k, '--', '', ''));
+  $('score').textContent = '--';
+  $('score').className = 'score';
+  $('scoreLabel').textContent = 'Midiendo…';
+  $('scoreLabel').className = 'score-label';
+  $('scoreNote').textContent = 'El resultado aparece al terminar los 60 segundos.';
+  renderBands(null);
+  listTodo(['Mantén el celular quieto. Al terminar aquí aparece qué ajustar.']);
+}
+
+function stopAll(){
+  session++;
+  if (raf){ cancelAnimationFrame(raf); raf = null; }
+  if (stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  stopNoise();
+  if (ctx){ ctx.close().catch(() => {}); ctx = null; }
+  analyser = null;
+  capture = null;
+  mode = 'idle';
+  $('btnMic').disabled = false;
+  $('btnMic').textContent = 'Medir 60 s con micrófono';
+  $('progressWrap').hidden = true;
+}
+
+async function startMic(){
+  stopAll();
+  const my = session;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setStatus('Este navegador no permite usar el micrófono. Analiza una grabación.');
+    return;
+  }
+  const c = new AC();
+  ctx = c;
+  let s;
+  try {
+    s = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}});
+  } catch (e){
+    if (my === session){
+      c.close().catch(() => {});
+      ctx = null;
+      setStatus(e.name === 'NotFoundError'
+        ? 'No encontré un micrófono. Analiza una grabación.'
+        : 'No hay acceso al micrófono aquí. Prueba el enlace en el navegador del celular o analiza una grabación.');
+    }
+    return;
+  }
+  if (my !== session){ s.getTracks().forEach(t => t.stop()); return; }
+  stream = s;
+  await c.resume().catch(() => {});
+  const src = c.createMediaStreamSource(stream);
+  analyser = c.createAnalyser();
+  analyser.fftSize = 8192;
+  analyser.smoothingTimeConstant = 0;
+  src.connect(analyser);
+  freqBuf = new Float32Array(analyser.frequencyBinCount);
+  timeBuf = new Float32Array(analyser.fftSize);
+  binHz = c.sampleRate / analyser.fftSize;
+  mode = 'mic';
+  capture = {start: performance.now(), n: 0, sumP: new Float64Array(BANDS.length), sumSq: 0, sumClip: 0, peak: 0, lastUi: -1000};
+  $('btnMic').disabled = true;
+  $('btnMic').textContent = 'Midiendo…';
+  $('progressWrap').hidden = false;
+  setProgress(0);
+  clearResults();
+  setStatus('Pon el celular quieto en el reposacabezas y deja sonar la música. Medimos 60 segundos.');
+  raf = requestAnimationFrame(frame);
+}
+
+function frame(now){
+  if (!analyser || !capture) return;
+  raf = requestAnimationFrame(frame);
+  analyser.getFloatFrequencyData(freqBuf);
+  analyser.getFloatTimeDomainData(timeBuf);
+  let sq = 0, peak = 0, clipped = 0;
+  for (let i = 0; i < timeBuf.length; i++){
+    const x = timeBuf[i], a = Math.abs(x);
+    sq += x * x;
+    if (a > peak) peak = a;
+    if (a >= 0.98) clipped++;
+  }
+  // Acumula todo el tiempo de la medición; no se muestra nada en vivo
+  capture.n++;
+  for (let i = 0; i < BANDS.length; i++){
+    capture.sumP[i] += Math.pow(10, bandLevel(freqBuf, binHz, BANDS[i]) / 10);
+  }
+  capture.sumSq += sq / timeBuf.length;
+  capture.sumClip += 100 * clipped / timeBuf.length;
+  if (peak > capture.peak) capture.peak = peak;
+
+  const elapsed = (now - capture.start) / 1000;
+  if (now - capture.lastUi > 250){
+    capture.lastUi = now;
+    setProgress(elapsed / CAPTURE_SECONDS);
+    setStatus('Midiendo… ' + Math.min(CAPTURE_SECONDS, Math.floor(elapsed)) + ' s de ' + CAPTURE_SECONDS + '. Mantén el celular quieto.');
+  }
+  if (elapsed >= CAPTURE_SECONDS) finishCapture();
+}
+
+function finishCapture(){
+  const c = capture;
+  const n = Math.max(1, c.n);
+  stopAll();
+  const lv = Array.from(c.sumP, p => 10 * Math.log10(p / n + 1e-30));
+  const rmsDb = 10 * Math.log10(c.sumSq / n + 1e-12);
+  const peakDb = 20 * Math.log10(c.peak + 1e-9);
+  const clipPct = c.sumClip / n;
+  show({lv, rmsDb, peakDb, clipPct});
+  $('scoreNote').textContent = 'Promedio de 60 segundos. Toca el botón para repetir.';
+  setStatus(rmsDb < -60
+    ? 'No hubo señal suficiente. Sube el volumen de la música y vuelve a medir.'
+    : 'Listo: resultado de 60 segundos.');
+}
+
+function fft(re, im){
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++){
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j){
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1){
+    const ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+    const half = len >> 1;
+    for (let i = 0; i < n; i += len){
+      let cr = 1, ci = 0;
+      for (let j = 0; j < half; j++){
+        const a = i + j, b = a + half;
+        const tr = re[b] * cr - im[b] * ci;
+        const ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti;
+        re[a] += tr; im[a] += ti;
+        const ncr = cr * wr - ci * wi;
+        ci = cr * wi + ci * wr;
+        cr = ncr;
+      }
+    }
+  }
+}
+
+async function analyzeFile(file){
+  stopAll();
+  setStatus('Leyendo la grabación…');
+  const dc = new AC();
+  let audio;
+  try {
+    audio = await dc.decodeAudioData(await file.arrayBuffer());
+  } catch (e){
+    dc.close().catch(() => {});
+    setStatus('No pude leer ese archivo. Prueba con MP3, WAV, M4A o AAC.');
+    return;
+  }
+  dc.close().catch(() => {});
+  setStatus('Analizando…');
+  await new Promise(r => setTimeout(r, 30));
+
+  const data = audio.getChannelData(0);
+  const sr = audio.sampleRate;
+  const len = Math.min(data.length, sr * 120);
+  const N = 8192;
+  if (len < N){ setStatus('La grabación es muy corta.'); return; }
+
+  let sq = 0, peak = 0, clipped = 0;
+  for (let i = 0; i < len; i++){
+    const x = data[i], a = Math.abs(x);
+    sq += x * x;
+    if (a > peak) peak = a;
+    if (a >= 0.98) clipped++;
+  }
+
+  const win = new Float64Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+  const re = new Float64Array(N), im = new Float64Array(N), acc = new Float64Array(N / 2);
+  let frames = 0;
+  for (let st = 0; st + N <= len; st += N){
+    for (let i = 0; i < N; i++){ re[i] = data[st + i] * win[i]; im[i] = 0; }
+    fft(re, im);
+    for (let k = 0; k < N / 2; k++) acc[k] += re[k] * re[k] + im[k] * im[k];
+    frames++;
+  }
+  const freqDb = new Float32Array(N / 2);
+  for (let k = 0; k < N / 2; k++) freqDb[k] = 10 * Math.log10(acc[k] / frames + 1e-20);
+  binHz = sr / N;
+
+  const lv = BANDS.map(b => bandLevel(freqDb, binHz, b));
+  show({lv, rmsDb: 10 * Math.log10(sq / len + 1e-12), peakDb: 20 * Math.log10(peak + 1e-9), clipPct: 100 * clipped / len});
+  const secs = Math.round(len / sr);
+  setStatus('Listo: ' + file.name + ' (' + secs + ' s analizados' + (data.length > len ? ', los primeros 2 min' : '') + ').');
+}
+
+async function toggleNoise(){
+  if (noiseNode){ stopNoise(); return; }
+  try {
+    if (!ctx) ctx = new AC();
+    await ctx.resume();
+    const sr = ctx.sampleRate, len = sr * 4;
+    const buf = ctx.createBuffer(1, len, sr);
+    const d = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < len; i++){
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+      b6 = w * 0.115926;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const g = ctx.createGain();
+    g.gain.value = 0.25;
+    src.connect(g);
+    g.connect(ctx.destination);
+    src.start();
+    noiseNode = src;
+    $('btnNoise').textContent = 'Parar ruido';
+    setStatus(mode === 'mic' ? 'Ruido rosa sonando: el micrófono lo mide en vivo.' : 'Ruido rosa sonando. Para medirlo, usa el micrófono.');
+  } catch (e){
+    setStatus('El navegador no dejó reproducir el ruido aquí.');
+  }
+}
+
+$('btnMic').addEventListener('click', startMic);
+$('btnNoise').addEventListener('click', toggleNoise);
+$('btnStop').addEventListener('click', () => { stopAll(); setStatus('Detenido. El último resultado queda en pantalla.'); });
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) analyzeFile(f);
+});
+})();
+</script>
+</body>
+</html>
